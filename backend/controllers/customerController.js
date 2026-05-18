@@ -33,33 +33,16 @@ function deg2rad(deg) {
 // ============ RESTAURANT CONTROLLERS ============
 const getRestaurants = async (req, res) => {
   try {
-    const { cuisine, limit = 20, page = 1, diet, type } = req.query;
-
+    const { cuisine, limit = 20, page = 1, diet } = req.query;
     let filter = {};
-
-    // ✅ KEY FIX: Separate Cloud Kitchens from Restaurants
-    if (type === "cloud_kitchen") {
-      // Only cloud kitchens (for subscription page)
-      filter.$or = [
-        { type: "Cloud Kitchen" },
-        { type: "cloud_kitchen" }
-      ];
-    } else {
-      // Default: Only show Restaurants — exclude Cloud Kitchens
-      filter.$and = [
-        { type: { $ne: "Cloud Kitchen" } },
-        { type: { $ne: "cloud_kitchen" } }
-      ];
-    }
-
     if (cuisine) filter.cuisine = cuisine;
-
+    
     let restaurants = await Restaurant.find(filter)
       .limit(parseInt(limit))
       .skip((parseInt(page) - 1) * parseInt(limit))
       .sort({ createdAt: -1 });
-
-    // Diet filter
+    
+    // If diet filter is applied, filter restaurants that have menu items matching the diet
     if (diet && diet !== 'all') {
       const restaurantsWithDiet = [];
       for (const restaurant of restaurants) {
@@ -67,25 +50,31 @@ const getRestaurants = async (req, res) => {
           restaurant: restaurant._id,
           isAvailable: true 
         }).limit(1);
-
+        
         if (menuItems.length > 0) {
           const hasVeg = menuItems.some(item => item.isVeg === true);
           const hasNonVeg = menuItems.some(item => item.isVeg === false);
-
-          if (diet === 'veg' && hasVeg) restaurantsWithDiet.push(restaurant);
-          else if (diet === 'non-veg' && hasNonVeg) restaurantsWithDiet.push(restaurant);
-          else if (diet === 'all') restaurantsWithDiet.push(restaurant);
+          
+          if (diet === 'veg' && hasVeg) {
+            restaurantsWithDiet.push(restaurant);
+          } else if (diet === 'non-veg' && hasNonVeg) {
+            restaurantsWithDiet.push(restaurant);
+          } else if (diet === 'all') {
+            restaurantsWithDiet.push(restaurant);
+          }
         } else {
           restaurantsWithDiet.push(restaurant);
         }
       }
       restaurants = restaurantsWithDiet;
     }
-
+    
+    const total = restaurants.length;
+    
     res.json({
       success: true,
       data: restaurants,
-      pagination: { total: restaurants.length, page: parseInt(page), limit: parseInt(limit) }
+      pagination: { total, page: parseInt(page), limit: parseInt(limit) }
     });
   } catch (error) {
     console.error("Error in getRestaurants:", error);
@@ -745,18 +734,50 @@ const placeOrder = async (req, res) => {
     const tax = Math.round(subtotal * 0.05);
     const totalAmount = subtotal + deliveryFee + platformFee + tax;
     
-    // Get VENDOR ID
-    const menuItem = user.cart.items[0]?.menuItem;
-    const vendorId = menuItem?.vendor;
-    const restaurantId = menuItem?.restaurant;
+    // ✅ FIXED: Get vendorId and restaurantId from the first menu item
+    const firstMenuItem = user.cart.items[0]?.menuItem;
     
-    console.log("Menu item:", menuItem);
-    console.log("Vendor ID:", vendorId);
+    if (!firstMenuItem) {
+      console.error("❌ No menu items found in cart");
+      return res.status(400).json({ success: false, message: "No items in cart" });
+    }
+    
+    // Get restaurant ID from menu item
+    const restaurantId = firstMenuItem.restaurant;
+    
+    // Get vendor ID - try multiple possible field names
+    let vendorId = null;
+    
+    // Option 1: From restaurant's owner (if restaurant is populated)
+    if (firstMenuItem.restaurant && typeof firstMenuItem.restaurant === 'object') {
+      vendorId = firstMenuItem.restaurant.owner;
+    }
+    
+    // Option 2: From menu item's vendor field
+    if (!vendorId && firstMenuItem.vendor) {
+      vendorId = firstMenuItem.vendor;
+    }
+    
+    // Option 3: Fetch restaurant to get owner
+    if (!vendorId && restaurantId) {
+      const restaurant = await Restaurant.findById(restaurantId).select('owner');
+      if (restaurant) {
+        vendorId = restaurant.owner;
+      }
+    }
+    
+    console.log("Menu item:", firstMenuItem);
     console.log("Restaurant ID:", restaurantId);
+    console.log("Vendor ID:", vendorId);
     
     if (!vendorId) {
-      console.error("❌ No vendor found in cart items");
-      return res.status(400).json({ success: false, message: "No vendor associated with items" });
+      console.error("❌ No vendor found for order");
+      return res.status(400).json({ success: false, message: "Unable to determine vendor for this order" });
+    }
+    
+    if (!restaurantId) {
+      console.error("❌ No restaurant found for order");
+      return res.status(400).json({ success: false, message: "Unable to determine restaurant for this order" });
     }
     
     // Generate OTP (6 digits)
@@ -985,7 +1006,6 @@ const placeOrder = async (req, res) => {
         </html>
       `;
       
-      // Send email - make sure sendEmail function exists
       const sendEmail = require('../utils/sendEmail');
       await sendEmail(
         customer.email,
@@ -1000,7 +1020,7 @@ const placeOrder = async (req, res) => {
       // Don't fail the order if email fails
     }
     
-    // ✅ IMPORTANT: Return the response in the format frontend expects
+    // ✅ Return the response in the format frontend expects
     return res.status(201).json({ 
       success: true, 
       message: "Order placed successfully. Check your email for confirmation!",
@@ -2718,19 +2738,23 @@ const getSubscriptionStatus = async (req, res) => {
   try {
     const sub = await Subscription.findOne({
       user: req.user.id,
-      status: { $in: ["active", "paused"] }, // ✅ include paused too
+      status: "active",
       endDate: { $gt: new Date() },
     })
-      .populate("kitchen", "name image logo cuisine rating deliveryTime description phone address location")
-      .lean();
+      .populate("kitchen", "name image logo cuisine rating deliveryTime description phone address location") // ✅ Changed from kitchenId to kitchen
+      .sort({ createdAt: -1 });
 
     if (!sub) {
-      return res.json({
-        success: true,
-        data: { active: false, hasActiveSubscription: false }
+      return res.json({ 
+        success: true, 
+        data: { 
+          active: false,
+          hasActiveSubscription: false 
+        } 
       });
     }
 
+    // Get kitchen data safely
     const kitchenData = sub.kitchen || null;
 
     res.json({
@@ -2747,8 +2771,8 @@ const getSubscriptionStatus = async (req, res) => {
         address: sub.address,
         city: sub.city,
         pincode: sub.pincode,
-        kitchenId: kitchenData,   // backward compat
-        kitchen: kitchenData,
+        kitchenId: kitchenData,  // Keep for backward compatibility
+        kitchen: kitchenData,     // New field
         status: sub.status,
         startDate: sub.startDate,
         endDate: sub.endDate,

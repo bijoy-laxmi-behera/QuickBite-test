@@ -31,7 +31,7 @@ function Login() {
         break;
       case "delivery":
       case "deliveryPartner":
-        navigate("/delivery/dashboard");
+        navigate("/delivery/");
         break;
       default:
         navigate("/customer/home");

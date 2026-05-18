@@ -48,7 +48,7 @@ const menuItemSchema = new mongoose.Schema(
     category: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",
-      required: false,
+      required: true,
     },
 
     isAvailable: {

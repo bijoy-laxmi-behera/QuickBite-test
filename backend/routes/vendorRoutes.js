@@ -3,23 +3,23 @@ const router = express.Router();
 const upload = require("../middleware/upload");
 const uploadToCloudinary = require("../middleware/uploadMiddleware");
 const { protect, authorize } = require("../middleware/authMiddleware");
+// FIXED: Remove customerController import here - sendComplaintMessage should come from vendorController
+// const { checkOrders, sendComplaintMessage } = require("../controllers/customerController");
 
 const {
-  fixBusinessType,
-
   // Dashboard
   getOverview,
   getLiveOrders,
   getTopItems,
   getOrderStats,
   getWeeklyRevenue,
-
+  
   // Orders
   getVendorOrders,
   getOrderDetail,
   acceptOrder,
   rejectOrder,
-  startPreparing,
+  startPreparing,  // ADD THIS - was missing
   markOrderReady,
   updatePrepTime,
   getOrderHistory,
@@ -28,7 +28,7 @@ const {
   getDeliveryTrackingLink,
   reportDeliveryIssue,
   cancelDeliveryAssignment,
-
+  
   // Menu
   getMenu,
   getMenuItem,
@@ -38,15 +38,15 @@ const {
   toggleAvailability,
   updateMenuPrice,
   bulkMenuAvailability,
-
+  
   // Categories
   createCategory,
   updateCategory,
   deleteCategory,
   toggleCategoryVisibility,
   reorderCategories,
-  getCategories,
-
+  getCategories,  // ADD THIS - was missing
+  
   // Inventory
   addIngredient,
   getIngredients,
@@ -54,20 +54,20 @@ const {
   deleteIngredient,
   getLowStockIngredients,
   restockIngredient,
-
+  
   // Analytics & Earnings
   getEarningsSummary,
   getRevenueTrend,
   getPayoutHistory,
   getTransactionBreakdown,
-
+  
   // Reviews
   getVendorReviews,
   getReviewSummary,
   replyToReview,
   editReviewReply,
-  deleteReviewReply,
-
+  deleteReviewReply,  // ADD THIS - was missing
+  
   // Profile
   getProfile,
   updateProfile,
@@ -80,74 +80,76 @@ const {
   updateFullWeeklySchedule,
   updateSingleDayHours,
   setHoliday,
-
+  
   // Notifications
   getVendorNotifications,
   markNotificationRead,
-  markAllNotificationsRead,
-
+  markAllNotificationsRead,  // ADD THIS - was missing
+  
   // Settings
   getSettings,
   updateSettings,
-
+  
   // Complaints
   getVendorComplaints,
-  sendComplaintMessage,
+  sendComplaintMessage,  // ADD THIS - should come from vendorController, not customerController
   getComplaintStats,
   getComplaintDetails,
   resolveComplaint,
-
+  
   // Subscription (Cloud Kitchen)
   getSubscriptionPlans,
   subscribeToPlan,
   verifySubscription,
   getSubscriptionStats,
   cancelSubscription,
-
+  
   // Cloud Kitchen Specific
   getCloudKitchenDashboard,
   getBulkAnalytics,
   getMultiBranchOrders,
   getInventoryAcrossBranches,
   getAdvancedReports,
-
+  
   // Restaurant Specific
   getRestaurantDashboard,
   getBasicAnalytics,
   getSimpleReports,
-
+  
   // Utilities
-  checkOrders,
+  checkOrders,  // ADD THIS - checkOrders from vendorController
   createRestaurantForVendor,
   debugMenuItems,
-
+  
   // Analytics
-  getAnalytics,
-  getPeakHours,
-  getBestItems,
-
+  getAnalytics,  // ADD THIS
+  getPeakHours,  // ADD THIS
+  getBestItems,  // ADD THIS
+  
   // Offers & Coupons
-  getVendorCoupons,
-  toggleCouponAcceptance,
-  getVendorOffers,
-  createOffer,
-  updateOffer,
-  deleteOffer,
-
+  getVendorCoupons,  // ADD THIS
+  toggleCouponAcceptance,  // ADD THIS
+  getVendorOffers,  // ADD THIS
+  createOffer,  // ADD THIS
+  updateOffer,  // ADD THIS
+  deleteOffer,  // ADD THIS
+  
   // Menu Plan
-  getMenuPlan,
-  saveMenuPlan,
-
+  getMenuPlan,  // ADD THIS
+  saveMenuPlan,  // ADD THIS
+  
   // Legacy
   getVendorSubscriptions,
   cancelCustomerSubscription,
+  updateSubscriptionStatus,
+  getSubscriberMeals,
+  getSubscriberById,
+  getSubscribers
 } = require("../controllers/vendorController");
 
 // ==================== MIDDLEWARE ====================
+// All routes require vendor authentication
 router.use(protect, authorize("vendor"));
-
-// ==================== ONE-TIME FIX ROUTE ====================
-router.post("/fix-business-type", fixBusinessType);
 
 // ==================== DASHBOARD ROUTES ====================
 router.get("/overview", getOverview);
@@ -210,7 +212,7 @@ router.get("/reviews", getVendorReviews);
 router.get("/reviews/summary", getReviewSummary);
 router.post("/reviews/:id/reply", replyToReview);
 router.put("/reviews/:id/reply", editReviewReply);
-router.delete("/reviews/:id/reply", deleteReviewReply);
+router.delete("/reviews/:id/reply", deleteReviewReply);  // MOVED to correct section
 
 // ==================== PROFILE MANAGEMENT ====================
 router.get("/profile", getProfile);
@@ -230,7 +232,7 @@ router.post("/profile/holidays", setHoliday);
 // ==================== NOTIFICATIONS ====================
 router.get("/notifications", getVendorNotifications);
 router.put("/notifications/:id/read", markNotificationRead);
-router.put("/notifications/read-all", markAllNotificationsRead);
+router.put("/notifications/read-all", markAllNotificationsRead);  // MOVED to correct section
 
 // ==================== SETTINGS ====================
 router.get("/settings", getSettings);
@@ -240,7 +242,7 @@ router.put("/settings", updateSettings);
 router.get("/complaints", getVendorComplaints);
 router.get("/complaints/stats", getComplaintStats);
 router.get("/complaints/:id", getComplaintDetails);
-router.post("/complaints/:id/message", sendComplaintMessage);
+router.post("/complaints/:id/message", sendComplaintMessage);  // FIXED: Now using vendorController version
 router.patch("/complaints/:id/resolve", resolveComplaint);
 
 // ==================== SUBSCRIPTION (Cloud Kitchen Only) ====================
@@ -276,18 +278,24 @@ router.get("/analytics", getAnalytics);
 router.get("/analytics/peak-hours", getPeakHours);
 router.get("/analytics/best-items", getBestItems);
 
-// ==================== COUPON ROUTES ====================
+// ==================== COUPON ROUTES (Restaurant only) ====================
 router.get("/coupons", getVendorCoupons);
 router.patch("/coupons/:id/accept", toggleCouponAcceptance);
 
-// ==================== OFFER ROUTES ====================
+// ==================== OFFER ROUTES (Restaurant only) ====================
 router.get("/offers", getVendorOffers);
 router.post("/offers", createOffer);
 router.put("/offers/:id", updateOffer);
 router.delete("/offers/:id", deleteOffer);
 
-// ==================== MENU PLAN ROUTES ====================
+// ==================== MENU PLAN ROUTES (Cloud Kitchen only) ====================
 router.get("/menu-plan", getMenuPlan);
 router.post("/menu-plan", saveMenuPlan);
+// In routes/vendorRoutes.js - Add these routes
 
+// Subscription Management Routes (for Cloud Kitchen)
+router.get("/subscriptions",  getSubscribers);
+router.get("/subscriptions/:id", getSubscriberById);
+router.get("/subscriptions/:id/meals", getSubscriberMeals);
+router.patch("/subscriptions/:id/status", updateSubscriptionStatus);
 module.exports = router;

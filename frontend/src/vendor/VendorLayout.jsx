@@ -1,18 +1,8 @@
 // src/vendor/VendorLayout.jsx
 import { useState, useEffect } from "react";
-import {
-  Routes,
-  Route,
-  Navigate,
-  useLocation,
-  useNavigate,
-} from "react-router-dom";
+import { Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import API from "../services/axios";
-import {
-  initializeSocket,
-  getSocket,
-  disconnectSocket,
-} from "../services/axios";
+import { initializeSocket, getSocket, disconnectSocket } from "../services/axios";
 
 // Components
 import Sidebar from "./components/Sidebar";
@@ -20,7 +10,7 @@ import TopBar from "./components/TopBar";
 
 // Pages
 import RestaurantDashboard from "./pages/RestaurantDashboard";
-import CloudKitchenDashboard from "./pages/CloudKitchenDashboard"; // Fixed: removed duplicate "Dashboard"
+import CloudKitchenDashboard from "./pages/CloudKitchenDashboard";  // Fixed: removed duplicate "Dashboard"
 import Orders from "./pages/Orders";
 import Menu from "./pages/Menu";
 import Subscriptions from "./pages/Subscriptions";
@@ -50,34 +40,22 @@ export default function VendorLayout() {
       try {
         const { data } = await API.get("/vendor/profile");
         console.log("Profile data:", data);
-
+        
         // Handle different response structures
         let vendorData = data.data || data;
-        let restData =
-          vendorData.restaurantInfo || vendorData.restaurant || vendorData;
-
+        let restData = vendorData.restaurantInfo || vendorData.restaurant || vendorData;
+        
         setRestaurant(restData);
-
+        
         // Determine business type
-        // ✅ REPLACE WITH - catches all cloud kitchen variations
-        // ✅ REPLACE WITH:
-        const businessType =
-          vendorData.businessType ||
-          vendorData.restaurantInfo?.businessType ||
-          vendorData.restaurant?.businessType ||
-          vendorData.restaurant?.type || // ← checks Restaurant doc type
-          restData?.businessType ||
-          restData?.type || // ← catches "Cloud Kitchen" string
-          "restaurant";
-
-        // ✅ Detects all cloud kitchen variations
-        const isCloud =
-          businessType === "cloud_kitchen" ||
-          (typeof businessType === "string" &&
-            businessType.toLowerCase().includes("cloud"));
-
-        setVendorType(isCloud ? "cloud_kitchen" : "restaurant");
-
+        const businessType = vendorData.businessType || 
+                            vendorData.restaurantInfo?.businessType || 
+                            vendorData.restaurant?.businessType ||
+                            restData?.businessType ||
+                            "restaurant";
+        
+        setVendorType(businessType === "cloud_kitchen" ? "cloud_kitchen" : "restaurant");
+        
         // Initialize socket connection
         const userId = localStorage.getItem("userId");
         if (userId) {
@@ -91,7 +69,7 @@ export default function VendorLayout() {
       }
     };
     load();
-
+    
     // Cleanup socket on unmount
     return () => {
       disconnectSocket();
@@ -113,10 +91,7 @@ export default function VendorLayout() {
   return (
     <div className="flex h-screen overflow-hidden bg-gray-50">
       {sidebarOpen && (
-        <div
-          className="fixed inset-0 bg-black/40 z-40 md:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
+        <div className="fixed inset-0 bg-black/40 z-40 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
 
       <Sidebar
@@ -137,49 +112,26 @@ export default function VendorLayout() {
 
         <main className="flex-1 overflow-y-auto">
           <Routes>
-            <Route
-              path="/"
-              element={<Navigate to="/vendor/dashboard" replace />}
-            />
-
+            <Route path="/" element={<Navigate to="/vendor/dashboard" replace />} />
+            
             {/* Dashboard - Shows different dashboard based on business type */}
-            <Route
-              path="dashboard"
+            <Route 
+              path="dashboard" 
               element={
-                isCloudKitchen ? (
-                  <CloudKitchenDashboard restaurant={restaurant} />
-                ) : (
+                isCloudKitchen ? 
+                  <CloudKitchenDashboard restaurant={restaurant} /> : 
                   <RestaurantDashboard restaurant={restaurant} />
-                )
-              }
+              } 
             />
-
-            <Route
-              path="orders"
-              element={<Orders isCloudKitchen={isCloudKitchen} />}
-            />
-            <Route
-              path="menu"
-              element={<Menu isCloudKitchen={isCloudKitchen} />}
-            />
+            
+            <Route path="orders" element={<Orders isCloudKitchen={isCloudKitchen} />} />
+            <Route path="menu" element={<Menu isCloudKitchen={isCloudKitchen} />} />
             <Route path="earnings" element={<Earnings />} />
             <Route path="reviews" element={<Reviews />} />
-            <Route
-              path="profile"
-              element={
-                <Profile
-                  restaurant={restaurant}
-                  setRestaurant={setRestaurant}
-                  isCloudKitchen={isCloudKitchen}
-                />
-              }
-            />
+            <Route path="profile" element={<Profile restaurant={restaurant} setRestaurant={setRestaurant} isCloudKitchen={isCloudKitchen} />} />
             <Route path="notifications" element={<Notifications />} />
             <Route path="settings" element={<Settings />} />
-            <Route
-              path="analytics"
-              element={<Analytics isCloudKitchen={isCloudKitchen} />}
-            />
+            <Route path="analytics" element={<Analytics isCloudKitchen={isCloudKitchen} />} />
 
             {/* Complaint route - available for both */}
             <Route path="complaints" element={<Complaint />} />
@@ -196,18 +148,12 @@ export default function VendorLayout() {
             {isCloudKitchen && (
               <>
                 <Route path="subscriptions" element={<Subscriptions />} />
-                <Route
-                  path="delivery-schedule"
-                  element={<DeliverySchedule />}
-                />
+                <Route path="delivery-schedule" element={<DeliverySchedule />} />
                 <Route path="menu-planner" element={<MenuPlanner />} />
               </>
             )}
 
-            <Route
-              path="*"
-              element={<Navigate to="/vendor/dashboard" replace />}
-            />
+            <Route path="*" element={<Navigate to="/vendor/dashboard" replace />} />
           </Routes>
         </main>
       </div>

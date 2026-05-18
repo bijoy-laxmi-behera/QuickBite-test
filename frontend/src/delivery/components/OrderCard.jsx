@@ -10,7 +10,7 @@ import API from '../../services/axios';
 import toast from 'react-hot-toast';
 import { Link } from 'react-router-dom';
 
-const OrderCard = ({ order: initialOrder, variant = 'incoming' }) => {
+const OrderCard = ({ order: initialOrder, variant = 'incoming' ,onStatusChange}) => {
   const [order, setOrder] = useState(initialOrder);
   const [loading, setLoading] = useState(false);
   const [showOtpModal, setShowOtpModal] = useState(false);
@@ -42,26 +42,28 @@ const OrderCard = ({ order: initialOrder, variant = 'incoming' }) => {
       </span>
     );
   };
-
-  const acceptOrder = async () => {
-    setLoading(true);
-    try {
-      const response = await API.patch(`/delivery/orders/${order._id}/accept`);
-      
-      if (response.data?.success) {
-        // ONLY update local state - NO parent refresh
-        setOrder(prev => ({ ...prev, deliveryStatus: 'accepted' }));
-        toast.success('Order accepted! Head to the restaurant. 🚀');
-      } else {
-        toast.error(response.data?.message || 'Failed to accept order');
+const acceptOrder = async () => {
+  setLoading(true);
+  try {
+    const response = await API.patch(`/delivery/orders/${order._id}/accept`);
+    
+    if (response.data?.success) {
+      setOrder(prev => ({ 
+        ...prev, 
+        deliveryStatus: 'accepted',
+        deliveryAgent: response.data.data?.deliveryAgent // ← This is correct
+      }));
+      toast.success('Order accepted! Head to the restaurant. 🚀');
+      if (onStatusChange) {
+        onStatusChange();
       }
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to accept order');
-    } finally {
-      setLoading(false);
     }
-  };
-
+  } catch (error) {
+    toast.error(error.response?.data?.message || 'Failed to accept order');
+  } finally {
+    setLoading(false);
+  }
+};
   const rejectOrder = async () => {
     const reason = prompt('Reason for rejection:', 'Too far away');
     if (!reason) return;
@@ -77,22 +79,31 @@ const OrderCard = ({ order: initialOrder, variant = 'incoming' }) => {
       setLoading(false);
     }
   };
-
-  const markPickedUp = async () => {
-    setLoading(true);
-    try {
-      const response = await API.patch(`/delivery/orders/${order._id}/picked-up`);
-      
-      if (response.data?.success) {
-        setOrder(prev => ({ ...prev, deliveryStatus: 'picked_up' }));
-        toast.success('Order picked up! Head to customer. 🛵');
+const markPickedUp = async () => {
+  setLoading(true);
+  try {
+    console.log('Marking picked up - Order ID:', order._id);
+    console.log('Current order state:', { 
+      deliveryStatus: order.deliveryStatus, 
+      deliveryAgent: order.deliveryAgent 
+    });
+    
+    const response = await API.patch(`/delivery/orders/${order._id}/picked-up`);
+    
+    if (response.data?.success) {
+      setOrder(prev => ({ ...prev, deliveryStatus: 'picked_up' }));
+      toast.success('Order picked up! Head to customer. 🛵');
+      if (onStatusChange) {
+        onStatusChange();
       }
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to update status');
-    } finally {
-      setLoading(false);
     }
-  };
+  } catch (error) {
+    console.error('Pickup error:', error.response?.data);
+    toast.error(error.response?.data?.message || 'Failed to update status');
+  } finally {
+    setLoading(false);
+  }
+};
 
   const verifyAndDeliver = async () => {
     if (!otp || otp.length !== 6) {
@@ -108,6 +119,9 @@ const OrderCard = ({ order: initialOrder, variant = 'incoming' }) => {
       toast.success('Order delivered successfully! 🎉');
       setShowOtpModal(false);
       setOtp('');
+      if (onStatusChange) {
+        onStatusChange();
+      }
     } catch (error) {
       toast.error(error.response?.data?.message || 'Invalid OTP. Please try again.');
     } finally {

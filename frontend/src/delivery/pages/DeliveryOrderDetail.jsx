@@ -100,33 +100,32 @@ const DeliveryOrderDetail = () => {
 
   // FIXED: Proper OTP verification with no auto-navigation
   const handleVerifyAndDeliver = async () => {
-    if (!otp || otp.length !== 6) {
-      toast.error('Please enter valid 6-digit OTP');
-      return;
-    }
+  if (!otp || otp.length !== 6) {
+    toast.error('Please enter valid 6-digit OTP');
+    return;
+  }
+  
+  setVerifying(true);
+  try {
+    // Verify OTP
+    await API.post(`/delivery/orders/${orderId}/otp-verify`, { otp });
+    // ✅ Send otp in body
+    await API.patch(`/delivery/orders/${orderId}/delivered`, { otp });
     
-    setVerifying(true);
-    try {
-      // Verify OTP
-      await API.post(`/delivery/orders/${orderId}/otp-verify`, { otp });
-      // Mark as delivered
-      await API.patch(`/delivery/orders/${orderId}/delivered`);
-      
-      // Update local state
-      setOrder(prev => ({ ...prev, deliveryStatus: 'delivered' }));
-      setCurrentStep(4);
-      setShowOtpModal(false);
-      setOtp('');
-      
-      toast.success('Order delivered successfully! 🎉');
-      
-    } catch (error) {
-      console.error('Error delivering:', error);
-      toast.error(error.response?.data?.message || 'Invalid OTP. Please try again.');
-    } finally {
-      setVerifying(false);
-    }
-  };
+    setOrder(prev => ({ ...prev, deliveryStatus: 'delivered' }));
+    setCurrentStep(4);
+    setShowOtpModal(false);
+    setOtp('');
+    
+    toast.success('Order delivered successfully! 🎉');
+    
+  } catch (error) {
+    console.error('Error delivering:', error);
+    toast.error(error.response?.data?.message || 'Invalid OTP. Please try again.');
+  } finally {
+    setVerifying(false);
+  }
+};
 
   const openDirections = (lat, lng) => {
     if (lat && lng) {

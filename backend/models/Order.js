@@ -55,7 +55,7 @@ const orderSchema = new mongoose.Schema({
     lng: Number
   },
   
-  deliveryPartner: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  deliveryAgent: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   deliveryLocation: {
     lat: Number,
     lng: Number

@@ -1,6 +1,6 @@
 // delivery/pages/DeliveryDashboard.jsx
-import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import { 
   Package, 
   DollarSign, 
@@ -14,7 +14,6 @@ import {
   Loader,
   Target,
   Award,
-  Calendar,
   Wifi,
   WifiOff,
   Bell,
@@ -26,7 +25,6 @@ import StatsCard from '../components/StatsCard';
 import OrderCard from '../components/OrderCard';
 
 const DeliveryDashboard = () => {
-  const navigate = useNavigate();
   const [stats, setStats] = useState({
     totalEarnings: 0,
     totalTrips: 0,
@@ -34,9 +32,7 @@ const DeliveryDashboard = () => {
     rating: 0,
     completionRate: 0,
     acceptanceRate: 0,
-    avgDeliveryTime: 0,
-    totalTips: 0,
-    totalBonuses: 0
+    avgDeliveryTime: 0
   });
   const [activeOrder, setActiveOrder] = useState(null);
   const [incomingOrders, setIncomingOrders] = useState([]);
@@ -47,18 +43,21 @@ const DeliveryDashboard = () => {
   const [isOnline, setIsOnline] = useState(true);
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
-  const [lastLocation, setLastLocation] = useState(null);
+  
+  const watchIdRef = useRef(null); // ✅ FIXED: useRef instead of object
 
+  // Fetch all data on mount
   useEffect(() => {
     fetchAllData();
     startLocationTracking();
-    setupSocket();
     
-    // Poll for new orders every 10 seconds
+    // Poll for updates every 15 seconds
     const interval = setInterval(() => {
-      fetchIncomingOrders();
-      fetchActiveOrder();
-    }, 10000);
+      if (isOnline) {
+        fetchIncomingOrders();
+        fetchActiveOrder();
+      }
+    }, 15000);
     
     return () => {
       clearInterval(interval);
@@ -67,8 +66,6 @@ const DeliveryDashboard = () => {
       }
     };
   }, []);
-
-  let watchIdRef = { current: null };
 
   const startLocationTracking = () => {
     if (!navigator.geolocation) return;
@@ -79,7 +76,6 @@ const DeliveryDashboard = () => {
           lat: position.coords.latitude,
           lng: position.coords.longitude
         };
-        setLastLocation(location);
         
         if (isOnline) {
           try {
@@ -94,26 +90,6 @@ const DeliveryDashboard = () => {
     );
   };
 
-  const setupSocket = () => {
-    const socket = getSocket();
-    if (socket) {
-      socket.on('newOrder', (order) => {
-        setIncomingOrders(prev => [order, ...prev]);
-        toast.success(`New order #${order.orderId} available!`, {
-          duration: 5000,
-          icon: '🛵'
-        });
-        addNotification(`New order #${order.orderId} available for pickup`);
-      });
-      
-      socket.on('orderStatusUpdate', (data) => {
-        if (data.orderId === activeOrder?._id) {
-          fetchActiveOrder();
-        }
-      });
-    }
-  };
-
   const addNotification = (message) => {
     setNotifications(prev => [{
       id: Date.now(),
@@ -126,29 +102,32 @@ const DeliveryDashboard = () => {
   const fetchAllData = async () => {
     try {
       setLoading(true);
-      const [
-        earningsRes,
-        statsRes,
-        activeRes,
-        incomingRes,
-        todayRes,
-        statusRes,
-        historyRes
-      ] = await Promise.all([
-        API.get('/delivery/earnings/summary').catch(() => ({ data: {} })),
-        API.get('/delivery/performance/stats').catch(() => ({ data: {} })),
-        API.get('/delivery/orders/active').catch(() => ({ data: null })),
+      
+      const [activeRes, incomingRes, todayRes, statusRes, historyRes] = await Promise.all([
+        API.get('/delivery/orders/active').catch(() => ({ data: { data: null } })),
         API.get('/delivery/orders/incoming').catch(() => ({ data: { orders: [] } })),
-        API.get('/delivery/earnings/today').catch(() => ({ data: { earnings: [] } })),
+        API.get('/delivery/earnings/today').catch(() => ({ data: { total: 0, count: 0 } })),
         API.get('/delivery/me/status').catch(() => ({ data: { isOnline: true } })),
         API.get('/delivery/orders/history?limit=5').catch(() => ({ data: { orders: [] } }))
       ]);
-
+      
+      // Also fetch earnings summary separately
+      const earningsRes = await API.get('/delivery/earnings/summary').catch(() => ({ data: { totalEarnings: 0, totalTrips: 0, avgPerTrip: 0 } }));
+      const statsRes = await API.get('/delivery/performance/stats').catch(() => ({ data: {} }));
+      
+      console.log("=== DASHBOARD DATA ===");
+      console.log("Active Order:", activeRes.data?.data);
+      console.log("Incoming Orders:", incomingRes.data?.orders?.length);
+      console.log("Today Earnings:", todayRes.data);
+      
       setStats({
         totalEarnings: earningsRes.data?.totalEarnings || 0,
         totalTrips: earningsRes.data?.totalTrips || 0,
         avgPerTrip: earningsRes.data?.avgPerTrip || 0,
-        ...statsRes.data
+        rating: statsRes.data?.rating || 0,
+        completionRate: statsRes.data?.completionRate || 0,
+        acceptanceRate: statsRes.data?.acceptanceRate || 0,
+        avgDeliveryTime: statsRes.data?.avgDeliveryTime || 0
       });
       
       setActiveOrder(activeRes.data?.data || null);
@@ -157,9 +136,9 @@ const DeliveryDashboard = () => {
       setTodayEarnings(todayRes.data?.total || 0);
       setTodayOrders(todayRes.data?.count || 0);
       setIsOnline(statusRes.data?.isOnline !== false);
+      
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
-      toast.error('Failed to load dashboard');
     } finally {
       setLoading(false);
     }
@@ -168,7 +147,13 @@ const DeliveryDashboard = () => {
   const fetchActiveOrder = async () => {
     try {
       const res = await API.get('/delivery/orders/active');
-      setActiveOrder(res.data?.data || null);
+      const newActiveOrder = res.data?.data || null;
+      
+      // Only update if changed
+      if (JSON.stringify(newActiveOrder) !== JSON.stringify(activeOrder)) {
+        console.log("Active order updated:", newActiveOrder);
+        setActiveOrder(newActiveOrder);
+      }
     } catch (error) {
       console.error('Error fetching active order:', error);
     }
@@ -198,29 +183,6 @@ const DeliveryDashboard = () => {
       }
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to update status');
-    }
-  };
-
-  const acceptOrder = async (orderId) => {
-    try {
-      await API.patch(`/delivery/orders/${orderId}/accept`);
-      toast.success('Order accepted! 🚀');
-      fetchAllData();
-      addNotification(`Order #${orderId.slice(-8)} accepted. Head to restaurant.`);
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to accept order');
-    }
-  };
-
-  const rejectOrder = async (orderId) => {
-    const reason = prompt('Reason for rejection:', 'Too far away');
-    if (!reason) return;
-    try {
-      await API.patch(`/delivery/orders/${orderId}/reject`, { reason });
-      toast.success('Order rejected');
-      fetchIncomingOrders();
-    } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to reject order');
     }
   };
 
@@ -254,7 +216,9 @@ const DeliveryDashboard = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Delivery Dashboard</h1>
-          <p className="text-sm text-gray-500 mt-1">Welcome back! Ready for deliveries?</p>
+          <p className="text-sm text-gray-500 mt-1">
+            {isOnline ? '🟢 Online - Ready for deliveries' : '🔴 Offline - Tap Go Online to start'}
+          </p>
         </div>
         <div className="flex items-center gap-3">
           {/* Notifications */}
@@ -294,7 +258,7 @@ const DeliveryDashboard = () => {
             )}
           </div>
           
-          {/* Online Status */}
+          {/* Online Status Toggle */}
           <button
             onClick={toggleStatus}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition ${
@@ -304,20 +268,20 @@ const DeliveryDashboard = () => {
             }`}
           >
             {isOnline ? <Wifi size={16} /> : <WifiOff size={16} />}
-            {isOnline ? 'Online' : 'Offline'}
+            {isOnline ? 'Go Offline' : 'Go Online'}
           </button>
         </div>
       </div>
 
       {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         <StatsCard
           title="Today's Earnings"
           value={todayEarnings}
           icon={DollarSign}
           color="green"
           prefix="₹"
-          subtitle={`${todayOrders} deliveries today`}
+          subtitle={`${todayOrders} deliveries`}
         />
         
         <StatsCard
@@ -326,7 +290,7 @@ const DeliveryDashboard = () => {
           icon={TrendingUp}
           color="orange"
           prefix="₹"
-          subtitle={`${stats.totalTrips} total trips`}
+          subtitle={`${stats.totalTrips} trips`}
         />
         
         <StatsCard
@@ -335,7 +299,6 @@ const DeliveryDashboard = () => {
           icon={Star}
           color="yellow"
           suffix="/5"
-          subtitle={`${stats.totalTrips} deliveries`}
         />
         
         <StatsCard
@@ -347,14 +310,14 @@ const DeliveryDashboard = () => {
         />
       </div>
 
-      {/* Active Order Section */}
+      {/* Active Order Section - Shows after delivery accepts */}
       {activeOrder && (
         <div className="bg-gradient-to-r from-orange-500 to-orange-600 rounded-xl shadow-lg mb-6 overflow-hidden">
           <div className="px-4 py-3 bg-white/10 backdrop-blur">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-white flex items-center gap-2">
                 <Truck size={18} />
-                Active Order
+                Active Delivery
               </h2>
               {getStatusBadge(activeOrder.deliveryStatus)}
             </div>
@@ -367,13 +330,13 @@ const DeliveryDashboard = () => {
                   {activeOrder.vendor?.name || 'Restaurant'}
                 </p>
               </div>
-              <p className="font-bold text-xl">₹{activeOrder.totalAmount}</p>
+              <p className="font-bold text-xl">₹{activeOrder.pricing?.totalAmount || activeOrder.totalAmount}</p>
             </div>
             
             <div className="mt-3 flex flex-wrap items-center gap-4 text-sm text-white/80">
               <div className="flex items-center gap-1">
                 <MapPin size={14} />
-                <span>Deliver to: {activeOrder.address?.city || 'Customer'}</span>
+                <span>{activeOrder.address?.street}, {activeOrder.address?.city}</span>
               </div>
               <div className="flex items-center gap-1">
                 <Clock size={14} />
@@ -392,19 +355,19 @@ const DeliveryDashboard = () => {
                 to={`/delivery/track/${activeOrder._id}`}
                 className="px-4 py-2 bg-orange-400 text-white rounded-lg text-sm font-medium hover:bg-orange-700 transition"
               >
-                Track Order
+                Track Live Location
               </Link>
             </div>
           </div>
         </div>
       )}
 
-      {/* Incoming Orders */}
+      {/* Incoming Orders - Shows orders ready for pickup */}
       <div className="bg-white rounded-xl shadow-sm border mb-6">
         <div className="px-4 py-3 border-b flex justify-between items-center">
           <h2 className="font-semibold flex items-center gap-2">
             <Package size={18} />
-            Incoming Orders
+            Available Orders
             {incomingOrders.length > 0 && (
               <span className="bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full text-xs animate-pulse">
                 {incomingOrders.length} new
@@ -413,24 +376,27 @@ const DeliveryDashboard = () => {
           </h2>
           <button
             onClick={fetchIncomingOrders}
-            className="text-xs text-orange-500 hover:underline"
+            className="text-xs text-orange-500 hover:underline flex items-center gap-1"
           >
+            <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
             Refresh
           </button>
         </div>
         
-        <div className="divide-y max-h-96 overflow-y-auto">
+        <div className="divide-y max-h-[500px] overflow-y-auto">
           {!isOnline ? (
             <div className="p-8 text-center">
               <WifiOff size={48} className="mx-auto text-gray-300 mb-3" />
               <p className="text-gray-500 font-medium">You are offline</p>
-              <p className="text-sm text-gray-400">Go online to receive orders</p>
+              <p className="text-sm text-gray-400">Click "Go Online" to receive orders</p>
             </div>
           ) : incomingOrders.length === 0 ? (
             <div className="p-8 text-center">
               <AlertCircle size={48} className="mx-auto text-gray-300 mb-3" />
-              <p className="text-gray-500 font-medium">No incoming orders</p>
-              <p className="text-sm text-gray-400">Orders will appear here when available</p>
+              <p className="text-gray-500 font-medium">No available orders</p>
+              <p className="text-sm text-gray-400">Orders will appear here when restaurants mark them ready</p>
             </div>
           ) : (
             incomingOrders.map(order => (
@@ -445,19 +411,19 @@ const DeliveryDashboard = () => {
         </div>
       </div>
 
-      {/* Performance Metrics & Recent History */}
+      {/* Performance & History */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Performance Metrics */}
         <div className="bg-white rounded-xl shadow-sm border p-4">
           <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
             <Target size={18} className="text-orange-500" />
-            Performance Metrics
+            Performance
           </h2>
           <div className="space-y-4">
             <div>
               <div className="flex justify-between text-sm mb-1">
                 <span className="text-gray-600">Completion Rate</span>
-                <span className="font-medium">{stats.completionRate?.toFixed(1) || 0}%</span>
+                <span className="font-medium">{Math.round(stats.completionRate)}%</span>
               </div>
               <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
                 <div 
@@ -469,7 +435,7 @@ const DeliveryDashboard = () => {
             <div>
               <div className="flex justify-between text-sm mb-1">
                 <span className="text-gray-600">Acceptance Rate</span>
-                <span className="font-medium">{stats.acceptanceRate?.toFixed(1) || 0}%</span>
+                <span className="font-medium">{Math.round(stats.acceptanceRate)}%</span>
               </div>
               <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
                 <div 
@@ -478,41 +444,37 @@ const DeliveryDashboard = () => {
                 />
               </div>
             </div>
-            <div>
-              <div className="flex justify-between text-sm mb-1">
-                <span className="text-gray-600">Avg Delivery Time</span>
-                <span className="font-medium">{stats.avgDeliveryTime?.toFixed(0) || 0} minutes</span>
-              </div>
-              <div className="flex items-center gap-1 text-xs text-gray-400">
-                <Clock size={12} />
-                <span>Per delivery</span>
-              </div>
+            <div className="flex justify-between items-center">
+              <span className="text-gray-600">Avg Delivery Time</span>
+              <span className="font-medium">{Math.round(stats.avgDeliveryTime)} minutes</span>
             </div>
           </div>
         </div>
 
-        {/* Recent History */}
+        {/* Recent Deliveries */}
         <div className="bg-white rounded-xl shadow-sm border p-4">
           <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
             <Award size={18} className="text-orange-500" />
             Recent Deliveries
           </h2>
-          <div className="space-y-3">
+          <div className="space-y-3 max-h-[300px] overflow-y-auto">
             {recentHistory.length === 0 ? (
               <div className="text-center py-6">
-                <p className="text-gray-400">No recent deliveries</p>
+                <CheckCircle size={32} className="mx-auto text-gray-300 mb-2" />
+                <p className="text-gray-400">No deliveries yet</p>
+                <p className="text-xs text-gray-400">Complete your first delivery to see it here</p>
               </div>
             ) : (
               recentHistory.map(order => (
                 <div key={order._id} className="flex justify-between items-center py-2 border-b last:border-0">
                   <div>
-                    <p className="font-medium text-sm">#{order.orderId || order._id?.slice(-8)}</p>
+                    <p className="font-medium text-sm">#{order.orderId?.slice(-8) || order._id?.slice(-8)}</p>
                     <p className="text-xs text-gray-400">
                       {new Date(order.createdAt).toLocaleDateString()}
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-medium text-green-600">₹{order.totalAmount}</p>
+                    <p className="font-medium text-green-600">₹{order.pricing?.totalAmount || order.totalAmount}</p>
                     <p className="text-xs text-gray-400">Earned: ₹{order.deliveryFee || 40}</p>
                   </div>
                 </div>
@@ -522,21 +484,15 @@ const DeliveryDashboard = () => {
           {recentHistory.length > 0 && (
             <Link
               to="/delivery/orders/history"
-              className="mt-3 text-center text-sm text-orange-500 hover:underline flex items-center justify-center gap-1"
+              className="mt-3 block text-center text-sm text-orange-500 hover:underline"
             >
-              View All <ChevronRight size={14} />
+              View All →
             </Link>
           )}
         </div>
       </div>
     </div>
   );
-};
-
-// Helper function to get socket instance
-const getSocket = () => {
-  // Implement your socket connection here
-  return window.socket || null;
 };
 
 export default DeliveryDashboard;

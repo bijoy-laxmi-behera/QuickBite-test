@@ -227,6 +227,7 @@ const getIncomingOrders = async (req, res) => {
   try {
     const orders = await Order.find({ 
       deliveryStatus: "pending",
+      deliveryAgent: { $exists: false },
       status: { $ne: "cancelled" }
     })
       .populate("user", "name phone")
@@ -272,39 +273,39 @@ const getOrderById = async (req, res) => {
 };
 const acceptOrder = async (req, res) => {
   try {
-    console.log("=== ACCEPT ORDER DEBUG ===");
-    console.log("Order ID:", req.params.id);
-    console.log("Delivery Agent ID:", req.user.id);
-    
     const order = await Order.findById(req.params.id);
     
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
     
-    console.log("Current order status:", order.deliveryStatus);
-    
     if (order.deliveryStatus !== "pending") {
       return res.status(400).json({ 
         success: false, 
-        message: `Order cannot be accepted. Current status: ${order.deliveryStatus}` 
+        message: `Order cannot be accepted. Current status: ${order.deliveryStatus}`
       });
     }
     
-    // Update order
-    order.deliveryAgent = req.user.id;
+    // Set delivery agent
+    order.deliveryAgent = req.user._id || req.user.id;
     order.deliveryStatus = "accepted";
     order.acceptedAt = new Date();
     
+    if (order.status === "pending") {
+      order.status = "confirmed";
+    }
+    
     await order.save();
     
-    console.log("Order accepted. New status:", order.deliveryStatus);
-    console.log("Delivery agent saved:", order.deliveryAgent);
-    
+    // ✅ FIXED: Return deliveryAgent in response
     res.json({ 
       success: true, 
       message: "Order accepted successfully",
-      data: order 
+      data: {
+        orderId: order.orderId,
+        deliveryStatus: order.deliveryStatus,
+        deliveryAgent: order.deliveryAgent  // ← ADD THIS LINE
+      }
     });
     
   } catch (error) {
@@ -332,61 +333,64 @@ const rejectOrder = async (req, res) => {
 };
 const markPickedUp = async (req, res) => {
   try {
-    console.log("=== MARK PICKED UP DEBUG ===");
-    console.log("Order ID:", req.params.id);
-    console.log("Delivery Agent ID:", req.user.id);
-    
     const order = await Order.findById(req.params.id);
     
     if (!order) {
-      console.log("Order not found");
       return res.status(404).json({ success: false, message: "Order not found" });
     }
     
-    console.log("Current order status:", order.deliveryStatus);
-    console.log("Order delivery agent:", order.deliveryAgent);
+    console.log("Marking picked up - Current state:", {
+      orderId: order.orderId,
+      deliveryStatus: order.deliveryStatus,
+      deliveryAgent: order.deliveryAgent,
+      userId: req.user.id
+    });
     
-    // Skip the delivery agent check for now (temporarily disable)
-    // Just check if order is in accepted state
-    if (order.deliveryStatus !== "accepted") {
-      console.log("Invalid status for pickup:", order.deliveryStatus);
+    // ✅ IMPROVED: Better validation with clear messages
+    if (!order.deliveryAgent) {
       return res.status(400).json({ 
         success: false, 
-        message: `Order cannot be picked up. Current status: ${order.deliveryStatus}. Expected: accepted` 
+        message: "No delivery agent assigned to this order. Please accept the order first before marking as picked up.",
+        debug: { deliveryStatus: order.deliveryStatus }
+      });
+    }
+    
+    // Safe comparison
+    const deliveryAgentId = order.deliveryAgent.toString();
+    const userId = req.user._id?.toString() || req.user.id.toString();
+    
+    if (deliveryAgentId !== userId) {
+      return res.status(403).json({ 
+        success: false, 
+        message: "Unauthorized: You are not assigned to this order",
+        debug: { assignedTo: deliveryAgentId, currentUser: userId }
+      });
+    }
+    
+    // Check if order is in correct state
+    if (order.deliveryStatus !== "accepted") {
+      return res.status(400).json({ 
+        success: false, 
+        message: `Order cannot be picked up. Current status: ${order.deliveryStatus}. Expected status: accepted` 
       });
     }
     
     // Update order status
     order.deliveryStatus = "picked_up";
+    order.status = "out_for_delivery";
     order.pickedAt = new Date();
-    
-    // If delivery agent is not set, set it now
-    if (!order.deliveryAgent) {
-      order.deliveryAgent = req.user.id;
-      console.log("Setting delivery agent to:", req.user.id);
-    }
-    
     await order.save();
     
-    console.log("Order updated successfully. New status:", order.deliveryStatus);
-    
-    // Send notification to customer (optional - comment out if Notification model has issues)
-    try {
-      await Notification.create({
-        user: order.user,
-        title: "Order Picked Up",
-        message: `Your order #${order.orderId} has been picked up by the delivery partner and is on the way!`,
-        type: "order",
-        isRead: false
-      });
-    } catch (notifError) {
-      console.error("Notification error (non-critical):", notifError);
-    }
+    console.log(`✅ Order ${order.orderId} marked as picked up`);
     
     res.json({ 
       success: true, 
       message: "Order picked up successfully",
-      data: order 
+      data: {
+        orderId: order.orderId,
+        deliveryStatus: order.deliveryStatus,
+        pickedAt: order.pickedAt
+      }
     });
     
   } catch (error) {
@@ -420,58 +424,149 @@ const verifyOtp = async (req, res) => {
 };
 const markDelivered = async (req, res) => {
   try {
+    const { otp } = req.body; // OTP required from delivery partner
+    
+    // Validate OTP is provided
+    if (!otp) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "OTP is required to mark order as delivered" 
+      });
+    }
+    
     const order = await Order.findById(req.params.id);
     
     if (!order) {
       return res.status(404).json({ success: false, message: "Order not found" });
     }
     
-    // FIXED: Check if deliveryAgent exists before comparing
+    // Check if deliveryAgent exists and is authorized
     if (!order.deliveryAgent) {
-      // If no delivery agent assigned, assign the current user
-      order.deliveryAgent = req.user.id;
-    }
-    
-    // Now safe to compare
-    if (order.deliveryAgent.toString() !== req.user.id) {
-      return res.status(403).json({ success: false, message: "Unauthorized" });
-    }
-    
-    // Check if order is in correct state
-    if (order.deliveryStatus !== "picked_up") {
       return res.status(400).json({ 
         success: false, 
-        message: `Order cannot be delivered. Current status: ${order.deliveryStatus}` 
+        message: "No delivery agent assigned to this order" 
       });
     }
     
+    // Verify delivery agent authorization
+    if (order.deliveryAgent.toString() !== req.user.id) {
+      return res.status(403).json({ 
+        success: false, 
+        message: "Unauthorized: You are not assigned to this order" 
+      });
+    }
+    
+    // Check if order is in correct state for delivery
+    if (order.deliveryStatus !== "picked_up") {
+      return res.status(400).json({ 
+        success: false, 
+        message: `Order cannot be delivered. Current status: ${order.deliveryStatus}. Expected status: picked_up` 
+      });
+    }
+    
+    // Check if order is already delivered
+    if (order.deliveryStatus === "delivered") {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Order has already been delivered" 
+      });
+    }
+    
+    // Verify OTP
+    if (!order.otp) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "No OTP generated for this order. Please contact support." 
+      });
+    }
+    
+    if (order.otp !== otp) {
+      return res.status(400).json({ 
+        success: false, 
+        message: "Invalid OTP. Please check and try again." 
+      });
+    }
+    
+    // Mark as delivered
     order.deliveryStatus = "delivered";
     order.status = "delivered";
     order.deliveredAt = new Date();
+    order.completedAt = new Date(); // Add for consistency
+    
+    // Clear OTP after successful delivery (security)
+    order.otp = null;
+    
     await order.save();
     
-    // Add earnings to wallet
-    const earnings = order.deliveryFee || 40;
-    await addEarningsToWallet(order, req.user.id, earnings);
+    // Calculate earnings (ensure proper amount)
+    const earnings = order.deliveryFee || order.pricing?.deliveryFee || 40;
+    
+    // Add earnings to delivery partner's wallet
+    await addEarningsToWallet(order._id, req.user.id, earnings);
     
     // Send notification to customer
     try {
       await Notification.create({
         user: order.user,
-        title: "Order Delivered",
-        message: `Your order #${order.orderId} has been delivered successfully! Enjoy your meal!`,
+        title: "Order Delivered! 🎉",
+        message: `Your order #${order.orderId} has been delivered successfully! Enjoy your meal! ⭐`,
         type: "order",
-        isRead: false
+        isRead: false,
+        metadata: { orderId: order._id, orderNumber: order.orderId }
       });
     } catch (notifError) {
-      console.error("Notification error (non-critical):", notifError);
+      console.error("Notification error (non-critical):", notifError.message);
     }
     
-    res.json({ success: true, message: "Order delivered successfully", data: order });
+    // Send notification to vendor
+    try {
+      await Notification.create({
+        user: order.vendor || order.vendorId,
+        title: "Order Delivered",
+        message: `Order #${order.orderId} has been delivered successfully to the customer.`,
+        type: "order",
+        isRead: false,
+        metadata: { orderId: order._id }
+      });
+    } catch (notifError) {
+      console.error("Vendor notification error:", notifError.message);
+    }
+    
+    // Emit socket event for real-time tracking update
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`order_${order._id}`).emit('orderDelivered', {
+        orderId: order._id,
+        status: "delivered",
+        timestamp: new Date()
+      });
+      
+      // Also notify customer specifically
+      io.to(order.user.toString()).emit('orderStatusUpdate', {
+        orderId: order._id,
+        status: "delivered",
+        message: "Your order has been delivered! Enjoy your meal!"
+      });
+    }
+    
+    res.json({ 
+      success: true, 
+      message: "Order delivered successfully! Thank you for your service.",
+      data: {
+        orderId: order.orderId,
+        status: order.status,
+        deliveryStatus: order.deliveryStatus,
+        deliveredAt: order.deliveredAt,
+        earnings: earnings
+      }
+    });
     
   } catch (error) {
     console.error("Error marking delivered:", error);
-    res.status(500).json({ success: false, message: error.message });
+    res.status(500).json({ 
+      success: false, 
+      message: error.message || "Failed to mark order as delivered" 
+    });
   }
 };
 const reportIssue = async (req, res) => {
