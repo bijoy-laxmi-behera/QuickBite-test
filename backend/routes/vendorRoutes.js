@@ -3,8 +3,6 @@ const router = express.Router();
 const upload = require("../middleware/upload");
 const uploadToCloudinary = require("../middleware/uploadMiddleware");
 const { protect, authorize } = require("../middleware/authMiddleware");
-// FIXED: Remove customerController import here - sendComplaintMessage should come from vendorController
-// const { checkOrders, sendComplaintMessage } = require("../controllers/customerController");
 
 const {
   // Dashboard

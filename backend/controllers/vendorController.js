@@ -743,19 +743,21 @@ const getMenu = async (req, res) => {
     }
     
     const transformedItems = items.map(item => ({
-      _id: item._id,
-      name: item.name,
-      description: item.description,
-      price: item.price,
-      category: item.category ? (item.category.name || item.category) : 'Uncategorized',
-      categoryId: item.category?._id,
-      isveg: item.isveg,
-      isAvailable: item.isAvailable,
-      preparationTime: item.preparationTime,
-      image: item.image,
-      vendor: item.vendor,
-      restaurant: item.restaurant
-    }));
+  _id: item._id,
+  name: item.name,
+  description: item.description,
+  price: item.price,
+  category: item.category ? (item.category.name || item.category) : 'Uncategorized',
+  categoryId: item.category?._id,
+  isveg: item.isveg,
+  isAvailable: item.isAvailable,
+  preparationTime: item.preparationTime,
+  image: item.image,
+  vendor: item.vendor,
+  restaurant: item.restaurant,
+  mealSlot: item.mealSlot, 
+  dayOfWeek: item.dayOfWeek || "daily",
+}));
     
     res.json({
       success: true,
@@ -810,6 +812,8 @@ const updateMenuItem = async (req, res) => {
     if (isveg !== undefined) menuItem.isveg = isveg === 'true' || isveg === true;
     if (preparationTime) menuItem.preparationTime = Number(preparationTime);
     if (isAvailable !== undefined) menuItem.isAvailable = isAvailable === 'true' || isAvailable === true;
+    if (req.body.mealSlot) menuItem.mealSlot = req.body.mealSlot;
+if (req.body.dayOfWeek) menuItem.dayOfWeek = req.body.dayOfWeek;
     
     if (req.file) {
       menuItem.image = req.file.path || req.fileUrl;
@@ -3268,47 +3272,33 @@ const markAllNotificationsRead = async (req, res) => {
 };
 const createMenuItem = async (req, res) => {
   try {
+
+    const { name, description, price, category, isveg, 
+            preparationTime, isAvailable, mealSlot, dayOfWeek } = req.body;
+
+    // ✅ Fetch vendor FIRST
+    const vendor = await User.findById(req.user._id);
+    const isCloudKitchen = vendor.businessType === 'cloud_kitchen';
+
+    // ✅ Now safe to use vendor/isCloudKitchen in validations
+    if (!name) {
+      return res.status(400).json({ success: false, message: "Menu item name is required" });
+    }
+
+    if (!isCloudKitchen && (!price || price <= 0)) {
+      return res.status(400).json({ success: false, message: "Valid price is required" });
+    }
+
+    // For restaurants, category is required
+    if (!isCloudKitchen && !category) {
+      return res.status(400).json({ success: false, message: "Category is required for restaurant items" });
+    }
     console.log("=== CREATE MENU ITEM ===");
     console.log("Request body:", req.body);
     console.log("Request file:", req.file);
 
-    const { 
-      name, 
-      description, 
-      price, 
-      category,
-      isveg, 
-      preparationTime, 
-      isAvailable,
-      mealSlot,
-      dayOfWeek 
-    } = req.body;
-
-    // Validate required fields
-    if (!name) {
-      return res.status(400).json({
-        success: false,
-        message: "Menu item name is required"
-      });
-    }
-
-    if (!price || price <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Valid price is required"
-      });
-    }
-
-    // Get vendor and check business type
-    const vendor = await User.findById(req.user._id);
+  
     
-    // For restaurants, category is required
-    if (vendor.businessType !== 'cloud_kitchen' && !category) {
-      return res.status(400).json({
-        success: false,
-        message: "Category is required for restaurant items"
-      });
-    }
 
     // FIXED: Verify category exists - Check if it's a valid global category
     if (category) {
@@ -3373,17 +3363,21 @@ const createMenuItem = async (req, res) => {
     }
 
     // Prepare menu data
-    const menuData = {
-      name: name.trim(),
-      description: description || '',
-      price: Number(price),
-      vendor: req.user._id,
-      restaurant: restaurantId,
-      isAvailable: isAvailable === 'true' || isAvailable === true,
-      isveg: isveg === 'true' || isveg === true,
-      preparationTime: preparationTime ? Number(preparationTime) : 30,
-      stock: -1
-    };
+    // ✅ REPLACE your existing menuData block in createMenuItem with this:
+
+const menuData = {
+  name: name.trim(),
+  description: description || '',
+  price: Number(price) || 0,          // cloud kitchen sends "0", that's fine
+  vendor: req.user._id,
+  restaurant: restaurantId,
+  isAvailable: isAvailable === 'true' || isAvailable === true,
+  isveg: isveg === 'true' || isveg === true,   // ✅ FIXED: was item.isveg
+  preparationTime: preparationTime ? Number(preparationTime) : 30,
+  mealSlot: mealSlot || 'lunch',               // ✅ ADDED
+  dayOfWeek: dayOfWeek || 'daily',             // ✅ ADDED
+  stock: -1,
+};
 
     // Add category only if provided
     if (category && mongoose.Types.ObjectId.isValid(category)) {

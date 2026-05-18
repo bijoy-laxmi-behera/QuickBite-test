@@ -2098,7 +2098,7 @@ const respondToOffer = async (req, res) => {
 const pauseSubscription = async (req, res) => {
   try {
     const userId = req.user.id;
-    const { pauseDays = 7 } = req.body || {};
+    const { pauseDays = 1 } = req.body || {};
     
     console.log(`📦 Pausing subscription for user: ${userId}, days: ${pauseDays}`);
     
@@ -2792,6 +2792,7 @@ const createSubscription = async (req, res) => {
       couponCode,
       razorpayOrderId, razorpayPaymentId, razorpaySignature,
     } = req.body;
+    console.log("kitchenId received:", kitchenId);
 
     if (!planType || !duration) {
       return res.status(400).json({ success: false, message: "planType and duration are required" });

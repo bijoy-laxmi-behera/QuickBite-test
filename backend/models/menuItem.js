@@ -33,6 +33,19 @@ const menuItemSchema = new mongoose.Schema(
       min: 0,
     },
 
+    // ✅ Cloud Kitchen: meal slot (lunch / dinner / both)
+    mealSlot: {
+      type: String,
+      enum: ["lunch", "dinner", "both"],
+      default: "lunch",
+    },
+
+    // ✅ Cloud Kitchen: which day this item appears
+    dayOfWeek: {
+      type: String,
+      default: "daily",
+    },
+
     // 💸 Discounted price (optional)
     discountedPrice: {
       type: Number,
@@ -44,11 +57,17 @@ const menuItemSchema = new mongoose.Schema(
       default: "https://via.placeholder.com/200",
     },
 
-    // ✅ FIXED category reference
+    // ✅ Optional category (required for restaurants, not for cloud kitchens)
     category: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",
-      required: true,
+      required: false,
+    },
+
+    // ✅ Veg / Non-veg flag
+    isveg: {
+      type: Boolean,
+      default: true,
     },
 
     isAvailable: {
